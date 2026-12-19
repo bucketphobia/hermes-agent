@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { LiveTranscriptFragment } from '@/lib/voice-live'
 
-import { delegationPrompt } from './live-voice-prompt'
+import { carryUnfinished, delegationPrompt } from './live-voice-prompt'
 
 const user = (text: string, at: number): LiveTranscriptFragment => ({
   endMs: at + 100,
@@ -225,5 +225,14 @@ describe('delegationPrompt: request boundaries', () => {
         }
       }
     }
+  })
+})
+
+
+describe('unfinished requests', () => {
+  it('carries distinct requests flat and omits blanks and repeats', () => {
+    expect(carryUnfinished(['a', 'b'], 'c')).toBe('Earlier request not finished: a b\nNew request: c')
+    expect(carryUnfinished([' ', 'close it'], 'please close it now')).toBe('please close it now')
+    expect(carryUnfinished([], 'new')).toBe('new')
   })
 })

@@ -30,7 +30,7 @@ import { LiveAskedCard } from './live-voice-asked-card'
 import { LiveVoiceCaptions } from './live-voice-captions'
 import { LiveVoiceCorrections, type PendingVoiceResponse } from './live-voice-corrections'
 import { LiveFinishedNote } from './live-voice-finished-note'
-import { answeredByVoice, delegationPrompt, delegationTurn, requestKey } from './live-voice-prompt'
+import { answeredByVoice, carryUnfinished, delegationPrompt, delegationTurn, requestKey, stillUnfinished } from './live-voice-prompt'
 import { micError } from './use-mic-recorder'
 import type { ConversationStatus } from './use-voice-conversation'
 
@@ -201,6 +201,7 @@ export function useVoiceLiveConversation({
   const utteranceIdRef = useRef(0)
   const stopTimerRef = useRef<null | number>(null)
   const delegationRef = useRef<null | string>(null)
+  const unfinishedRef = useRef<string[]>([])
   // The engine's request the running delegation was submitted for (`requestKey`).
   const runningRequestRef = useRef<null | string>(null)
   // The sentences of this delegation's reply already handed to the voice (lib/voice-live-reply.ts).
@@ -325,6 +326,7 @@ export function useVoiceLiveConversation({
   const setDelegation = useCallback(
     (id: null | string) => {
       delegationRef.current = id
+      if (!id) unfinishedRef.current = []
       corrections.requestChanged()
       setActiveDelegation(id)
     },
@@ -455,6 +457,9 @@ export function useVoiceLiveConversation({
       }
 
       if (action === 'steer' && busyRef.current && steer) {
+        if (delegationRef.current && prompt.trim()) {
+          unfinishedRef.current = [...stillUnfinished(unfinishedRef.current, prompt), prompt]
+        }
         redirectRunningTurn(steer, prompt, generation, submit)
       } else if (action === 'aside' && busyRef.current && delegationRef.current && note) {
         return noteRunningTurn(note, prompt, generation, submit)
@@ -732,6 +737,8 @@ export function useVoiceLiveConversation({
         const request = requestKey(options?.request)
 
         const submit = () => {
+          const unfinished = sessionMode === 'gpt-live' && delegationRef.current && (busyRef.current || !turnObservedRef.current)
+            ? unfinishedRef.current : []
           // A newer request supersedes an in-flight turn: stop it so the answer
           // the voice speaks is for what the user asked last.
           if (busyRef.current) {
@@ -743,6 +750,7 @@ export function useVoiceLiveConversation({
           const superseded = latest.current.pendingResponse()
 
           setDelegation(delegationId)
+          unfinishedRef.current = [...stillUnfinished(unfinished, prompt), ...(prompt.trim() ? [prompt] : [])]
           corrections.requestSuperseded(superseded)
           runningRequestRef.current = request
           taskInCallRef.current = true
@@ -759,7 +767,7 @@ export function useVoiceLiveConversation({
           resultFlowingRef.current = false
           latest.current.consumePendingResponse()
           refreshStatus()
-          void Promise.resolve(latest.current.onSubmit(prompt, turnContext)).catch(error => {
+          void Promise.resolve(latest.current.onSubmit(carryUnfinished(unfinished, prompt), turnContext)).catch(error => {
             notifyError(error, voiceCopy.liveDelegationFailed)
             session.speak(delegationId, 'Sorry, I could not reach Hermes for that request.')
             setDelegation(null)

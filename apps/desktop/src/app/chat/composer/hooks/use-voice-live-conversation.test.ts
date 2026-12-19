@@ -6,7 +6,7 @@ import { en } from '@/i18n/en'
 import { chunkForCommentary, toLiveHistory, type VoiceLiveHandlers } from '@/lib/voice-live'
 import { $notifications, clearNotifications } from '@/store/notifications'
 
-import { delegationPrompt } from './live-voice-prompt'
+import { carryUnfinished, delegationPrompt } from './live-voice-prompt'
 import { useVoiceLiveConversation } from './use-voice-live-conversation'
 
 /** A reply as the chat hands it to the voice: its bubbles in order, joined on a blank line. */
@@ -1313,7 +1313,10 @@ describe('Live voice while Hermes works', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(100)
     })
-    expect(onSubmit).toHaveBeenLastCalledWith('Actually, swap Paris for Madrid.', expect.any(String))
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      'Earlier request not finished: Weekend weather in Lisbon, Madrid and Paris\nNew request: Actually, swap Paris for Madrid.',
+      expect.any(String)
+    )
   })
 
   it('a running turn\'s partial answer is not carried into the request that supersedes it', async () => {
@@ -1985,7 +1988,92 @@ describe('Words the voice answered itself never join the next request', () => {
 
     expect(onSubmit.mock.calls.map(call => call[0])).toEqual([
       'plan a hike for the better weekend day',
-      'Also email it to Sam.'
+      'Earlier request not finished: plan a hike for the better weekend day\nNew request: Also email it to Sam.'
     ])
+  })
+})
+
+// A newer delegation stops the running turn; preserve its unfinished request.
+describe('GPT-Live delegation that supersedes an unfinished turn', () => {
+  const said = (text: string) => [{ endMs: 1, speaker: 'user' as const, startMs: 0, text }]
+
+  beforeEach(resetToasts)
+  afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
+  })
+
+  async function mountBusy() {
+    const onSubmit = vi.fn()
+    const onInterrupt = vi.fn()
+
+    const hook = renderHook(
+      ({ busy }) =>
+        useVoiceLiveConversation({
+          busy,
+          consumePendingResponse: vi.fn(),
+          enabled: true,
+          onInterrupt,
+          onSubmit,
+          pendingResponse: () => null,
+          seedHistory: () => []
+        }),
+      { initialProps: { busy: false } }
+    )
+
+    await act(async () => {
+      await hook.result.current.start()
+    })
+
+    return { handlers: transport.handlers.at(-1) as VoiceLiveHandlers, hook, onInterrupt, onSubmit }
+  }
+
+  it('prepends the stopped request to the next prompt', () => {
+    expect(carryUnfinished([], 'hello')).toBe('hello')
+    expect(carryUnfinished(['a', 'b'], 'c')).toBe('Earlier request not finished: a b\nNew request: c')
+  })
+
+  it('does not carry a blank, repeated or already-contained earlier request', () => {
+    expect(carryUnfinished(['  '], 'c')).toBe('c')
+    expect(carryUnfinished(['close it'], ' close it ')).toBe(' close it ')
+    expect(carryUnfinished(['close it'], 'please close it now')).toBe('please close it now')
+    expect(carryUnfinished(['a', 'close it'], 'close it now')).toBe(
+      'Earlier request not finished: a\nNew request: close it now'
+    )
+  })
+
+  it('interrupts the running turn and submits both requests', async () => {
+    const { handlers, hook, onInterrupt, onSubmit } = await mountBusy()
+
+    act(() => { handlers.onDelegation('d1', said('Close the document')) })
+    hook.rerender({ busy: true })
+    act(() => { handlers.onDelegation('d2', said('What are my last three emails')) })
+    hook.rerender({ busy: true })
+    act(() => { handlers.onDelegation('d3', said('And the weather')) })
+
+    expect(onInterrupt).toHaveBeenCalledTimes(2)
+    expect(onSubmit.mock.calls[0][0]).toBe('Close the document')
+    expect(onSubmit.mock.calls[1][0]).toBe(
+      'Earlier request not finished: Close the document\nNew request: What are my last three emails'
+    )
+    // Carried once per hop, not nested: both earlier requests, then the new one.
+    expect(onSubmit.mock.calls[2][0]).toBe(
+      'Earlier request not finished: Close the document What are my last three emails\nNew request: And the weather'
+    )
+  })
+
+  it('does not carry a request whose turn already finished', async () => {
+    vi.useFakeTimers()
+    const { handlers, hook, onInterrupt, onSubmit } = await mountBusy()
+
+    act(() => { handlers.onDelegation('d1', said('Close the document')) })
+    hook.rerender({ busy: true })
+    act(() => vi.advanceTimersByTime(250)) // the poll sees the turn running
+    hook.rerender({ busy: false })
+    act(() => vi.advanceTimersByTime(250)) // idle with no reply: the delegation settles
+    act(() => { handlers.onDelegation('d2', said('What are my last three emails')) })
+
+    expect(onInterrupt).not.toHaveBeenCalled()
+    expect(onSubmit.mock.calls[1][0]).toBe('What are my last three emails')
   })
 })

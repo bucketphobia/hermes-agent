@@ -3,6 +3,16 @@ import { promisesWork } from '@/lib/voice-live-promise'
 
 /** The Hermes turn a live voice delegation becomes, read off the call's transcript. */
 
+/** Earlier in-flight requests that the newest words do not already contain. */
+export function stillUnfinished(unfinished: string[], prompt: string): string[] {
+  return unfinished.filter(old => old.trim() && !prompt.includes(old.trim()))
+}
+
+export function carryUnfinished(unfinished: string[], prompt: string): string {
+  const earlier = stillUnfinished(unfinished, prompt)
+  return earlier.length ? `Earlier request not finished: ${earlier.join(' ')}\nNew request: ${prompt}` : prompt
+}
+
 type Turn = { speaker: 'assistant' | 'user'; text: string }
 
 function mergeTurns(fragments: LiveTranscriptFragment[]): Turn[] {
