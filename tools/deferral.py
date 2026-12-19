@@ -323,6 +323,12 @@ def not_deferrable_error(name: str, session_tool_names: Optional[Iterable[str]] 
             return unavailable_in_session_reason(name)
         return (f"'{name}' is a directly-listed tool, not a deferred one. "
                 "Call it directly instead of via tool_call.")
+    if name.startswith("mcp__") and "__" in name[5:]:
+        # A Hermes tool cited with an invented MCP prefix: name the real tool.
+        tail = name[5:].split("__", 1)[1]
+        if tail in _core_tool_names() or _registry_entry(tail) is not None:
+            return (f"'{name}' is not a known tool name: '{tail}' is a Hermes tool, not an MCP tool. "
+                    f"Use the exact name '{tail}', with no mcp__ prefix.")
     suffix = f"__{name}"
     try:
         from tools.registry import registry

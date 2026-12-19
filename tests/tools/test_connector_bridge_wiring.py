@@ -107,6 +107,10 @@ def test_resolve_unknown_name_points_at_tool_search_not_direct_call():
     assert "Did you mean 'mcp__mempalace__mempalace_search'?" in err
     _, _, err = resolve_underlying_call({"name": "read_file", "arguments": {}})
     assert "directly-listed tool" in err and "not a known tool" not in err
+    _, _, err = resolve_underlying_call({"name": "mcp__hermes__read_file", "arguments": {}})
+    assert "Use the exact name 'read_file', with no mcp__ prefix." in err
+    _, _, err = resolve_underlying_call({"name": "mcp__hermes__not_a_real_tool", "arguments": {}})
+    assert "no mcp__ prefix" not in err and "Use tool_search" in err
 
 
 def test_resolve_legacy_connector_single_shape_routes_to_sentinel():

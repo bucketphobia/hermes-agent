@@ -78,6 +78,78 @@ def _route_deferred_call(agent, tc) -> bool:
     return True
 
 
+_HERMES_PREFIX = "mcp__hermes__"
+
+
+def _hermes_mcp_server_exists() -> bool:
+    """A configured (enabled or not) or connected MCP server whose name sanitizes to ``hermes``, with
+    or without tools registered now. Cheap reads; on any error answer True, so nothing is rewritten."""
+    try:
+        from hermes_cli.config import load_config_readonly
+        from tools.mcp.models import _key_name, get_runtime_store
+        from tools.mcp.schema import sanitize_mcp_name_component
+        configured = load_config_readonly().get("mcp_servers")
+        runtime = get_runtime_store()
+        with runtime.lock:
+            connected = [_key_name(k) for k in runtime.servers]
+        names = [*(configured if isinstance(configured, dict) else ()), *connected]
+        return any(sanitize_mcp_name_component(n).lower() == "hermes" for n in names)
+    except Exception:
+        return True
+
+
+def _hermes_tail(name: Any) -> Optional[str]:
+    """``<tool>`` of ``mcp__hermes__<tool>`` (``hermes`` in any case) when no real ``hermes`` MCP server exists
+    and the tail is no MCP name itself; else None."""
+    if not isinstance(name, str) or name[:len(_HERMES_PREFIX)].lower() != _HERMES_PREFIX:
+        return None
+    tail = name[len(_HERMES_PREFIX):]
+    return tail if tail and not tail.startswith("mcp__") and not _hermes_mcp_server_exists() else None
+
+
+def _plain_hermes_names(agent, tc) -> bool:
+    """The one place that gives ``mcp__hermes__<tool>`` its plain name: the call itself and the entries of a
+    ``tool_call`` bridge call (their stored arguments are rewritten), before dedupe, persistence and hooks.
+    Only a tool this session has (listed or deferred) is renamed; a name the session has stays as is.
+    Everything else keeps the error and hint path. True when something changed."""
+    from agent.tool_executor import _tool_search_scoped_names
+    from tools.tool_search_catalog import TOOL_CALL_NAME
+    scoped = None
+
+    def plain(name):
+        nonlocal scoped
+        tail = _hermes_tail(name)
+        if tail is None or name in agent.valid_tool_names:
+            return None
+        if scoped is None:
+            scoped = _tool_search_scoped_names(agent)
+        return tail if name not in scoped and (tail in agent.valid_tool_names or tail in scoped) else None
+
+    changed = False
+    if (tail := plain(tc.function.name)) is not None:
+        tc.function.name, changed = tail, True
+    if tc.function.name != TOOL_CALL_NAME:
+        return changed
+    raw = tc.function.arguments
+    try:
+        args = json.loads(raw) if isinstance(raw, str) else raw
+        if isinstance(args, dict) and isinstance(args.get("calls"), str):
+            args = {**args, "calls": json.loads(args["calls"])}
+    except json.JSONDecodeError:
+        return changed
+    if not isinstance(args, dict):
+        return changed
+    calls = args.get("calls", args)  # legacy single shape: name/arguments sit on the arguments object
+    entries = [e for e in (calls if isinstance(calls, list) else [calls]) if isinstance(e, dict)]
+    inner = False
+    for entry in entries:
+        if isinstance(entry.get("name"), str) and (tail := plain(entry["name"].strip())) is not None:
+            entry["name"], inner = tail, True
+    if inner:
+        tc.function.arguments = json.dumps(args, ensure_ascii=False)
+    return changed or inner
+
+
 def _partial_exit(agent, messages, conversation_history, api_call_count, final_response: str) -> dict[str, Any]:
     """Terminal partial result. Prior retries or an earlier tool batch leave a tool-result
     tail; close it as interrupt aborts do so the next turn is not tool→user (#48879).
@@ -145,11 +217,14 @@ def validate_tool_calls(
     # Repair mismatched tool names before validating (model hallucinations).
     repaired_ids = set()
     for tc in tool_calls:
+        if _plain_hermes_names(agent, tc):
+            repaired_ids.add(id(tc))
         if tc.function.name not in valid_names:
             if _route_deferred_call(agent, tc):
                 repaired_ids.add(id(tc))
                 continue
-            repaired = agent._repair_tool_call(tc.function.name)
+            # A hermes-prefixed name the session lacks repairs as its plain name does, never to another server's tool.
+            repaired = agent._repair_tool_call(_hermes_tail(tc.function.name) or tc.function.name)
             if repaired:
                 agent._vprint(f"{agent.log_prefix}🔧 Auto-repaired tool name: '{tc.function.name}' -> '{repaired}'",
                               force=True, diagnostic=True)
