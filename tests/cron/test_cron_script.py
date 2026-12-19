@@ -854,3 +854,15 @@ class TestScriptTimeoutTreeKill:
                     psutil.Process(gpid).kill()
                 except psutil.NoSuchProcess:
                     pass
+
+
+@pytest.mark.parametrize("scheduled", [None, "2026-10-16T06:50:00+00:00"])
+def test_script_gets_owned_occurrence_without_inherited_stale_env(cron_env, monkeypatch, scheduled):
+    from cron.scheduler_script import _run_job_script_with_claim_heartbeat
+    monkeypatch.setenv("HERMES_CRON_SCHEDULED_AT", "stale inherited occurrence")
+    script = cron_env / "scripts" / "occurrence.py"
+    script.write_text('import os; print(os.environ.get("HERMES_CRON_SCHEDULED_AT", "manual"))')
+    ok, output = _run_job_script_with_claim_heartbeat(
+        {"_scheduled_instant": scheduled}, str(script))
+    assert ok, output
+    assert output.strip() == (scheduled or "manual")
