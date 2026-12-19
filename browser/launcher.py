@@ -486,6 +486,40 @@ def _prepare_dir(user_data_dir: str, ephemeral: bool) -> None:
         pass
 
 
+def disable_password_saving(user_data_dir: str) -> None:
+    """Turn off Chromium's password saving in ``<user_data_dir>/Default/Preferences`` before a launch.
+
+    Chromium has no flag for this. Skipped while the profile's Chromium runs, because it rewrites the file on exit.
+    A missing file is created; a corrupt or non-object file is logged and left untouched."""
+    if _browser_running_on(user_data_dir):
+        return
+    path = Path(user_data_dir, "Default", "Preferences")
+    try:
+        prefs = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError) as exc:
+        logger.warning("browser: left %s alone, it is not readable JSON (%s)", path, exc)
+        return
+    profile = prefs.get("profile", {}) if isinstance(prefs, dict) else None
+    if not isinstance(profile, dict):
+        logger.warning("browser: left %s alone, its top level or profile is not an object", path)
+        return
+    if prefs.get("credentials_enable_service") is False and profile.get("password_manager_enabled") is False:
+        return
+    prefs["credentials_enable_service"] = False
+    profile["password_manager_enabled"] = False
+    prefs["profile"] = profile
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(prefs), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def configure_password_saving(user_data_dir: str) -> None:
+    from browser.session_cloud import browser_cfg
+    if browser_cfg("disable_password_saving", False) is True:
+        disable_password_saving(user_data_dir)
+
+
 def _spawn(argv: list[str], env: dict, user_data_dir: str) -> subprocess.Popen:
     log_path = os.path.join(user_data_dir, _LAUNCH_LOG)
     with open(log_path, "wb") as log:
@@ -683,6 +717,7 @@ def _launch_owned(key: str, executable: str, udd: str, *, ephemeral: bool, packa
         env = build_browser_env()
     try:
         _prepare_dir(udd, ephemeral)
+        configure_password_saving(udd)
     except OSError as exc:
         return None, f"Could not create the browser profile directory {udd}: {exc}"
     argv = build_chromium_argv(executable, udd, packaged=packaged, headed=_resolve_headed(headed, env),

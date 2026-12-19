@@ -425,6 +425,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # Persistent Chromium profile directory shared by local sessions; "" = a fresh throwaway
         # profile per session.
         "user_data_dir": "",
+        "disable_password_saving": False,  # disable Chromium password saving on new local launches
         "chromium_args": [],  # extra Chromium flags for local sessions, e.g. ["--lang=de"]
         # Cloud provider: LAN/localhost URLs open in a local Chromium (ignores allow_private_urls; False refuses)
         "auto_local_for_private_urls": True,

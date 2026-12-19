@@ -220,14 +220,14 @@ def test_an_idle_check_that_waited_on_the_lock_never_stops_the_replacement_scree
                 proc.wait()
 
 
-def _spawn(monkeypatch, tmp_path) -> dict[str, str]:
+def _spawn(monkeypatch, tmp_path, dock=None) -> dict[str, str]:
     """Runs ``_spawn_and_wait`` up to the launcher's Popen (a launcher that exits at once); the env it got."""
     from browser import desktop_profile as browser
 
     monkeypatch.setattr(runtime, "state_dir", lambda: tmp_path)
     monkeypatch.setattr(runtime, "_ALLOC_LOCK", tmp_path / "alloc.lock")
     monkeypatch.setattr(runtime, "_pick_display", lambda: 20)
-    monkeypatch.setattr(browser, "dock_launch", lambda: None)
+    monkeypatch.setattr(browser, "dock_launch", lambda: dock)
     handed = []
 
     class _Exited:
@@ -290,3 +290,19 @@ def test_stop_leaves_no_idle_check_output_behind(tmp_path, monkeypatch):
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_dock_applies_password_saving_option_before_launch(tmp_path, monkeypatch, enabled):
+    import json
+
+    monkeypatch.setattr("browser.session_cloud.browser_section", lambda: {"disable_password_saving": enabled})
+    monkeypatch.setattr("browser.launcher.needs_chromium_sandbox_bypass", lambda: False)
+    udd = tmp_path / "browser-profile"
+    _spawn(monkeypatch, tmp_path, ("/usr/bin/chromium", str(udd)))
+    prefs = udd / "Default" / "Preferences"
+    assert prefs.exists() is enabled
+    if enabled:
+        values = json.loads(prefs.read_text())
+        assert values["credentials_enable_service"] is False
+        assert values["profile"]["password_manager_enabled"] is False

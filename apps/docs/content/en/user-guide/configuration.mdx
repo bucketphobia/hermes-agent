@@ -3249,6 +3249,7 @@ browser:
   # Local Chromium launched by Hermes
   executable_path: ""            # Chromium binary override; "" = the packaged Chromium
   user_data_dir: ""              # Persistent profile shared by every session; "" = fresh profile per session
+  disable_password_saving: false # Disable password saving in new local Chromium launches (and the Desktop dock)
   chromium_args: []              # Extra Chromium command-line flags, e.g. ["--lang=de-DE"]
                                  # (--disable-features entries are merged with Hermes' own into one switch)
   # Cloud browser selection (written by `hermes tools` → Browser Automation)
@@ -3264,6 +3265,8 @@ browser:
   dialog_policy: must_respond    # must_respond | auto_dismiss | auto_accept
   dialog_timeout_s: 300          # Safety auto-dismiss under must_respond (seconds)
 ```
+
+When enabled, `disable_password_saving` updates Chromium preferences before a new local launch. It does not change a running browser. Turning the option off does not restore preferences already changed.
 
 **Executable resolution.** Hermes launches the first Chromium it finds:
 `browser.executable_path` → the Chromium installed by Hermes's package manager

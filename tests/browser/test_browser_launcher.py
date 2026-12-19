@@ -547,3 +547,65 @@ def test_an_interrupted_verify_never_leaves_the_unverified_browser_registered(fa
         os.waitpid(seen[0], os.WNOHANG)
     with pytest.raises(ProcessLookupError):
         os.kill(seen[0], 0)
+
+
+def _preferences(udd: Path) -> dict:
+    return json.loads(Path(udd, "Default", "Preferences").read_text(encoding="utf-8"))
+
+
+def test_a_new_profile_gets_password_saving_off(tmp_path):
+    udd = tmp_path / "profile"
+    launcher.disable_password_saving(str(udd))
+    prefs = _preferences(udd)
+    assert prefs["credentials_enable_service"] is False
+    assert prefs["profile"]["password_manager_enabled"] is False
+
+
+def test_existing_preferences_keep_their_other_keys(tmp_path):
+    udd = tmp_path / "profile"
+    Path(udd, "Default").mkdir(parents=True)
+    Path(udd, "Default", "Preferences").write_text(
+        json.dumps({"homepage": "https://example.test", "profile": {"name": "Bot", "password_manager_enabled": True}}),
+        encoding="utf-8")
+    launcher.disable_password_saving(str(udd))
+    prefs = _preferences(udd)
+    assert prefs["homepage"] == "https://example.test"
+    assert prefs["profile"]["name"] == "Bot"
+    assert prefs["profile"]["password_manager_enabled"] is False
+    assert prefs["credentials_enable_service"] is False
+
+
+def test_a_corrupt_preferences_file_is_left_alone(tmp_path, caplog):
+    udd = tmp_path / "profile"
+    Path(udd, "Default").mkdir(parents=True)
+    path = Path(udd, "Default", "Preferences")
+    path.write_text("{not json", encoding="utf-8")
+    caplog.set_level("WARNING", logger="browser.launcher")
+    launcher.disable_password_saving(str(udd))
+    assert path.read_text(encoding="utf-8") == "{not json"
+    assert "left" in caplog.text
+
+
+@pytest.mark.platforms("posix")
+@pytest.mark.live_system_guard_bypass
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("ephemeral", [False, True])
+def test_password_saving_option_on_browser_launch(fake_chromium, tmp_path, monkeypatch, enabled, ephemeral):
+    monkeypatch.setattr("browser.session_cloud.browser_section", lambda: {"disable_password_saving": enabled})
+    udd = tmp_path / "profile"
+    browser, err = launcher.launch_chromium("password-option", user_data_dir=str(udd), ephemeral=ephemeral,
+                                            env=dict(os.environ))
+    assert err is None and browser is not None
+    path = udd / "Default" / "Preferences"
+    assert path.exists() is enabled
+    if enabled:
+        assert _preferences(udd)["credentials_enable_service"] is False
+        assert _preferences(udd)["profile"]["password_manager_enabled"] is False
+
+
+def test_password_saving_defaults_to_disabled_option(monkeypatch, tmp_path):
+    from hermes_cli.config_defaults import DEFAULT_CONFIG
+    assert DEFAULT_CONFIG["browser"]["disable_password_saving"] is False
+    monkeypatch.setattr("browser.session_cloud.browser_section", dict)
+    launcher.configure_password_saving(str(tmp_path / "profile"))
+    assert not (tmp_path / "profile").exists()

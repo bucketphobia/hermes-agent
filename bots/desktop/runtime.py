@@ -826,6 +826,9 @@ def _spawn_and_wait(sd: Path, wait_seconds: float) -> DesktopStatus:
         })
         from browser.desktop_profile import dock_exec_line, dock_launch
         if (browser := dock_launch()) is not None:
+            # The dock icon runs Chromium without Python, so the prefs are set here, before the screen can show it.
+            from browser.launcher import configure_password_saving
+            configure_password_saving(browser[1])
             # The bare executable (the launcher checks it exists) and the ready-made, spec-quoted Exec= line.
             child_env["HERMES_BD_BROWSER_EXEC"] = browser[0]
             child_env["HERMES_BD_BROWSER_EXEC_LINE"] = dock_exec_line(*browser)
