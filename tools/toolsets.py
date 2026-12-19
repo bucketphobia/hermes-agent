@@ -1053,10 +1053,10 @@ def _get_platform_tools(config: dict, platform: str, *, include_default_mcp_serv
         disabled_names = [name.strip() for name in parse_config_string_list(disabled_toolsets) if name.strip()]
         enabled_toolsets = _prune_toolsets_stripped_by_disabled(enabled_toolsets, disabled_names)
 
-    # The active engine's tools come with the engine, not a switch: a saved list without ``context_engine``
-    # and an ``agent.disabled_toolsets`` entry for it (both written by the old toggles) cannot turn them
-    # off, so this runs after the suppression list. An explicit EMPTY list still means no tools at all.
-    if _context_engine_active(config) and not (explicitly_configured and not toolset_names):
+    # The active engine supplies its tools unless explicitly disabled. An explicit
+    # EMPTY platform list still means no tools at all.
+    if (_context_engine_active(config) and "context_engine" not in (disabled_names if disabled_toolsets else ())
+            and not (explicitly_configured and not toolset_names)):
         enabled_toolsets.add("context_engine")
 
     if explicitly_configured and toolset_names:

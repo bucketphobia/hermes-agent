@@ -23,7 +23,6 @@ def _enabled(config: dict, platform: str) -> set[str]:
 @pytest.mark.parametrize(
     "stale_off",
     [
-        {"agent": {"disabled_toolsets": ["context_engine"]}},  # the old Desktop/dashboard toggle's suppression
         {"platform_toolsets": {"cli": ["web", "terminal"]}},  # a saved list the toggle left it out of
     ],
 )
@@ -33,6 +32,12 @@ def test_an_active_context_engine_keeps_its_tools_whatever_an_old_toggle_saved(s
     assert "context_engine" in _enabled(config, "cli")
     # The built-in compressor has no engine tools to add.
     assert "context_engine" not in _enabled({**stale_off}, "cli")
+
+
+@pytest.mark.parametrize("disabled", [["context_engine"], '["context_engine"]'])
+def test_explicitly_disabled_context_engine_stays_disabled(disabled):
+    config = {"context": {"engine": "lcm"}, "agent": {"disabled_toolsets": disabled}}
+    assert "context_engine" not in _enabled(config, "cli")
 
 
 @pytest.mark.parametrize("engine", ["compressor", "default", "Default", "", None])
