@@ -288,3 +288,17 @@ def test_persistent_dispose_is_idempotent_after_targeted_unload():
     assert manager._persistent_carryover == []
     manager._evict_stale_persistent_registrations()
     assert get_provider("basic") is None
+
+
+def test_registration_lines_log_at_debug_not_info(caplog):
+    """Plugin discovery runs in every short-lived process; registration is not an INFO event."""
+    import logging
+
+    _, ctx = _real_ctx()
+    caplog.set_level(logging.DEBUG)
+    ctx.register_dashboard_auth_provider(_Basic())
+    lines = [r for r in caplog.records if "registered" in r.getMessage()
+             and ("dashboard-auth: registered global provider" in r.getMessage()
+                  or "registered dashboard-auth provider" in r.getMessage())]
+    assert len(lines) == 2
+    assert all(r.levelno == logging.DEBUG for r in lines)

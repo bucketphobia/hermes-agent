@@ -56,7 +56,7 @@ def _admit(provider: DashboardAuthProvider) -> str:
 
 
 def _log_registered(kind: str, name: str, provider: DashboardAuthProvider) -> None:
-    _log.info("dashboard-auth: registered %s%r (%s)", kind, name, provider.display_name)
+    _log.debug("dashboard-auth: registered %s%r (%s)", kind, name, provider.display_name)
 
 
 def register_provider(provider: DashboardAuthProvider, *, scope: Optional[str] = None) -> None:

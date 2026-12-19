@@ -327,7 +327,7 @@ def register(ctx) -> None:
     LAST_SKIP_REASON = ""
     kw, LAST_SKIP_REASON = register_provider(ctx, logger, _TAG, SelfHostedOIDCProvider, _settings)
     if kw is not None:
-        logger.info(
+        logger.debug(
             "dashboard-auth-self-hosted: registered provider "
             "(issuer=%s, client_id=%s, scopes=%r, confidential=%s, id_token_leeway=%ss)",
             kw["issuer"], kw["client_id"], kw["scopes"], bool(kw["client_secret"]), kw["id_token_leeway"])  # never log the secret itself

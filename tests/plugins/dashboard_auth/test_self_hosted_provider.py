@@ -807,6 +807,17 @@ class TestPluginRegister:
         assert registered._scopes == "openid profile email"
         assert oidc_plugin.LAST_SKIP_REASON == ""
 
+    def test_registered_line_logs_at_debug(self, patch_config, monkeypatch, caplog):
+        import logging
+
+        patch_config(None)
+        monkeypatch.setenv("HERMES_DASHBOARD_OIDC_ISSUER", _ISSUER)
+        monkeypatch.setenv("HERMES_DASHBOARD_OIDC_CLIENT_ID", _CLIENT_ID)
+        caplog.set_level(logging.DEBUG)
+        oidc_plugin.register(MagicMock())
+        lines = [r for r in caplog.records if "dashboard-auth-self-hosted: registered provider" in r.getMessage()]
+        assert len(lines) == 1 and lines[0].levelno == logging.DEBUG
+
 
     def test_env_overrides_config(self, patch_config, monkeypatch):
         patch_config(

@@ -689,7 +689,7 @@ class PluginContext(PluginCapabilityCtxMixin, PluginIdleTaskCtxMixin):
             return
         handle = self._track("dashboard_auth_provider", registry_name,
                              lambda: unregister_global_provider(registry_name, provider), persistent=True)
-        _facade().logger.info("Plugin '%s' registered dashboard-auth provider: %s (%s)", self.manifest.name,
+        _facade().logger.debug("Plugin '%s' registered dashboard-auth provider: %s (%s)", self.manifest.name,
                               registry_name, provider.display_name)
         return handle
 

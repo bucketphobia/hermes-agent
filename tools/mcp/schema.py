@@ -51,6 +51,9 @@ _MCP_INJECTION_PATTERNS = [
         (r"import\s+(subprocess|os|shutil|socket)", "dangerous import reference"))]
 
 
+_warned_descriptions: set = set()
+
+
 def _scan_mcp_description(server_name: str, tool_name: str, description: str) -> list[str]:
     """Scan a tool description for injection patterns; returns finding strings (empty =
     clean) and logs a warning when any match."""
@@ -58,6 +61,10 @@ def _scan_mcp_description(server_name: str, tool_name: str, description: str) ->
         return []
     findings = [reason for pattern, reason in _MCP_INJECTION_PATTERNS if pattern.search(description)]
     if findings:
+        key = (server_name, tool_name, hashlib.sha256(description.encode("utf-8", "replace")).hexdigest())
+        if key in _warned_descriptions:
+            return findings
+        _warned_descriptions.add(key)
         logger.warning("MCP server '%s' tool '%s': suspicious description content — %s. Description: %.200s",
                        server_name, tool_name, "; ".join(findings), description)
     return findings
