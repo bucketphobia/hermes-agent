@@ -304,6 +304,9 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
 
     def _append_accumulated(self, text: str) -> None:
         """Append to the live buffer and the split-stable stream ledger."""
+        if not self._accumulated:
+            # A tool boundary starts a new message, so its leading paragraph break is redundant.
+            text = (text or "").lstrip("\n")
         if not text:
             return
         if self._tool_progress_lines:  # real text overwrites the overlay
@@ -838,10 +841,14 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
         # only strips complete deliverable tags, so a half-streamed one would be shown, and
         # a media-only reply cleans to "" at finish, which never edits the bubble away.
         cleaned = self._display_text(self._accumulated)
+        # Hold marker-led previews until the final response is known, including on transports
+        # that cannot retract a preview when a hook transforms the final response to silence.
+        first_line = cleaned.lstrip().partition("\n")[0].strip(" *_.`")
         # The frame is the settled prefix: it can end inside a directive the buffer has completed.
         settled = self._redact_settled_text(done=False)
         frame = self._display_text(self._accumulated[:settled])
         return (should_edit and not _is_partial_silence_marker(cleaned)
+                and not _is_intentional_silence_response(first_line)
                 # Raw buffer: the cleaner already drops a COMPLETE trailing marker, but an interim
                 # frame carries the cursor after it, which hides the marker from the cleaner.
                 and not _ends_with_partial_silence_marker(self._accumulated)

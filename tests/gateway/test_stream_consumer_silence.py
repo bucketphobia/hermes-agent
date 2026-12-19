@@ -19,6 +19,7 @@ These tests pin the two halves of the fix:
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -77,6 +78,34 @@ def _sent_and_edited(adapter):
 
 
 class TestStreamedSilenceSuppression:
+    @pytest.mark.asyncio
+    async def test_marker_led_prose_is_held_until_final_silence(self):
+        adapter = _make_adapter(supports_delete=False)
+        consumer = GatewayStreamConsumer(
+            adapter, "chat_1", StreamConsumerConfig(edit_interval=0.01, buffer_threshold=1),
+        )
+        task = asyncio.create_task(consumer.run())
+        consumer.on_delta("NO_REPLY\nThis preview must be held")
+        await asyncio.sleep(0.1)
+        assert not _sent_and_edited(adapter)
+        consumer.finish("NO_REPLY")
+        await task
+        assert not _sent_and_edited(adapter)
+
+    @pytest.mark.asyncio
+    async def test_new_segment_drops_leading_newlines(self):
+        adapter = _numbered_adapter()
+        consumer = GatewayStreamConsumer(
+            adapter, "chat_1", StreamConsumerConfig(edit_interval=0.01, buffer_threshold=1, cursor=""),
+        )
+        consumer.on_delta("Before")
+        consumer.on_delta(None)
+        consumer.on_delta("\n")
+        consumer.on_delta("\nAfter")
+        consumer.finish()
+        await consumer.run()
+        assert _visible(adapter) == ["Before", "After"]
+
     @pytest.mark.asyncio
     async def test_no_reply_only_stream_is_fully_suppressed(self):
         """A stream whose entire content is NO_REPLY sends nothing visible."""
