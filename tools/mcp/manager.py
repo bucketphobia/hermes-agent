@@ -769,6 +769,54 @@ def mcp_servers_awaiting_connect() -> list[str]:
         return _awaiting_connect(_enabled_config_names(), _models._mcp_registry_scope())
 
 
+_PARKED_WAKE_WAIT_SEC = 8.0
+
+
+def retry_parked_mcp_servers() -> list[str]:
+    """Give each parked server of this scope one reconnect once its connect cooldown (30s doubling
+    to 600s) has lapsed; returns the names woken. A parked server self-probes on a backoff that
+    reaches an hour and discovery wakes a park only once, so a server that failed while its host was
+    down stayed tool-less long after the host returned. Quiet, OAuth and permanent parks are left
+    alone: they need a person. Each wake stamps the next cooldown; a live server clears its stamp.
+    Waits up to ``_PARKED_WAKE_WAIT_SEC`` so the calling turn sees the tools of a server that came
+    back. Never connects a server that has no task."""
+    with _store.lock:  # the usual turn: nothing parked, no cooldown to clear, so skip the config read
+        if not _store.connect_failures and not any(
+                s.session is None and getattr(s, "_park_reason", None) is not None for s in _store.servers.values()):
+            return []
+    with _models.profile_registration_scope():
+        return _retry_parked_in_profile()
+
+
+def _retry_parked_in_profile() -> list[str]:
+    wanted, scope = _enabled_config_names(), _models._mcp_registry_scope()
+    woken = []
+    with _store.lock:
+        for name in sorted(wanted):
+            srv = _store.servers.get(_resolve_server_key(name, scope, current=False))
+            if srv is None:
+                continue
+            reason = getattr(srv, "_park_reason", None)
+            if srv.session is not None:
+                if reason is None:
+                    _clear_connect_failure(name)
+                continue
+            if (reason is None or getattr(srv, "_auth_park", None) is not None
+                    or not _loop._can_proactively_wake(srv) or _check_circuit_breaker(name) is not None or _connect_cooldown_active(name)):
+                continue
+            if _loop._signal_reconnect(srv):
+                _record_connect_failure(name)
+                woken.append((name, srv))
+    if woken:
+        logger.info("MCP server(s) %s: retrying after the connect cooldown", ", ".join(n for n, _ in woken))
+    for _ in range(int(_PARKED_WAKE_WAIT_SEC / 0.25)):
+        if all(srv.session is not None for _, srv in woken):
+            break
+        time.sleep(0.25)
+    return [name for name, _ in woken]
+
+
+
 _RESTART_LOCK = threading.Lock()
 
 

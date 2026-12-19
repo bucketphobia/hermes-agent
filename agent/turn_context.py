@@ -628,8 +628,8 @@ def _publish_runtime_main(agent: Any) -> None:
 
 
 def _refresh_mcp_tools_between_turns(agent: Any) -> None:
-    """Late-connecting MCP servers land in THIS turn's snapshot, before the first API
-    call assembles ``tools=``. ``preserve_prefix`` keeps the tool array append-only so a
+    """Late-connecting MCP servers (a parked one gets a reconnect first, after its cooldown) land in
+    THIS turn's snapshot, before the first API call assembles ``tools=``. ``preserve_prefix`` keeps the tool array append-only so a
     flapping ``check_fn`` can't fork the cache."""
     try:
         # An authorization that committed after its connection card closed: same import-cost gate,
@@ -640,8 +640,12 @@ def _refresh_mcp_tools_between_turns(agent: Any) -> None:
         # Import-cost gate: MCP tools are only registered by code that already imported
         # ``tools.mcp.manager``; not in sys.modules => nothing to do.
         if not getattr(agent, "_skip_mcp_refresh", False) and "tools.mcp.manager" in sys.modules:
-            from tools.mcp.manager import has_registered_mcp_tools
+            from tools.mcp.manager import has_registered_mcp_tools, retry_parked_mcp_servers
             from agent.tool_snapshot import refresh_agent_mcp_tools
+            try:
+                retry_parked_mcp_servers()
+            except Exception:
+                logger.debug("parked MCP server retry skipped", exc_info=True)
             if has_registered_mcp_tools():
                 refresh_agent_mcp_tools(agent, quiet_mode=True, preserve_prefix=True)
     except Exception:
