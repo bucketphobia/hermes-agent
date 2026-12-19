@@ -152,7 +152,22 @@ def _backend_failed_whole_batch(results: list[dict]) -> bool:
     return bool(errors) and all(errors) and not any(is_origin_http_error(e) for e in errors)
 
 
-async def _fetch_with_rescue(provider, fetch_urls: list[str], format: Optional[str]) -> tuple[list[dict], bool]:
+def _extract_kwargs(provider, format: Optional[str], live: bool) -> dict:
+    """``format``, plus ``live=True`` only for a live read and only when the provider's ``extract`` takes it."""
+    kwargs = {"format": format}
+    if live:
+        import inspect
+        try:
+            params = inspect.signature(provider.extract).parameters.values()
+        except (TypeError, ValueError):
+            params = ()
+        if any(p.name == "live" or p.kind is p.VAR_KEYWORD for p in params):
+            kwargs["live"] = True
+    return kwargs
+
+
+async def _fetch_with_rescue(provider, fetch_urls: list[str], format: Optional[str],
+                             live: bool = False) -> tuple[list[dict], bool]:
     """Call ``provider.extract`` (async or sync-in-thread), with one-shot keyless rescue.
 
     Rescue fires on a raised exception — including a dispatch timeout — or when the WHOLE batch
@@ -161,11 +176,12 @@ async def _fetch_with_rescue(provider, fetch_urls: list[str], format: Optional[s
     """
     import inspect
     timeout = _extract_timeout_seconds()
+    kwargs = _extract_kwargs(provider, format, live)
     try:
         if inspect.iscoroutinefunction(provider.extract):
-            coro = provider.extract(fetch_urls, format=format)
+            coro = provider.extract(fetch_urls, **kwargs)
         else:  # sync extract() runs in a thread so network I/O never blocks the loop
-            coro = asyncio.to_thread(provider.extract, fetch_urls, format=format)
+            coro = asyncio.to_thread(provider.extract, fetch_urls, **kwargs)
         if timeout > 0:
             results = await asyncio.wait_for(coro, timeout=timeout)
         else:
@@ -225,14 +241,14 @@ async def _gate_final_urls(results: list[dict], requested: set[str]) -> list[dic
     return gated
 
 
-async def _dispatch_extract(provider, fetch_urls: list[str], format: Optional[str]) -> list[dict]:
+async def _dispatch_extract(provider, fetch_urls: list[str], format: Optional[str], live: bool = False) -> list[dict]:
     """Fetch *fetch_urls* (with keyless rescue), re-gate redirect targets, then cache the passes.
-    Rescued batches are never cached."""
+    Rescued batches are never cached. A live read is never cached either, so it shares no entry with a normal read."""
     from tools.web_result_cache import extract_cache_put, extract_cache_record_final_url
-    results, rescued = await _fetch_with_rescue(provider, fetch_urls, format)
+    results, rescued = await _fetch_with_rescue(provider, fetch_urls, format, live)
     requested = set(fetch_urls)
     results = await _gate_final_urls(results, requested)
-    if rescued:
+    if rescued or live:
         return results
 
     # Cache each successful fetch under the REQUESTED url it reports as its own — never by list
@@ -269,14 +285,15 @@ async def _cached_final_url_allowed(hit: dict, requested: str) -> bool:
     return await async_is_safe_url(final_url)
 
 
-async def _extract_safe_urls(provider, safe_urls: list[str], format: Optional[str]) -> list[dict]:
+async def _extract_safe_urls(provider, safe_urls: list[str], format: Optional[str], live: bool = False) -> list[dict]:
     """Serve cache hits, fetch the rest, and merge back in ``safe_urls`` order.
 
     The disk cache (tools/web_result_cache.py) sits AFTER the secret-URL gate, SSRF gate, and provider
     resolution, and is gated per-URL on the website policy — a hit skips only the vendor call, never a
     control. Policy-blocked URLs are refused outright — never fetched, never served from cache — so the
     blocklist is a gate on this path like every other control; a cached hit's final URL is re-judged too.
-    Keys include provider and format, so switching either within the TTL never serves the other's content."""
+    Keys include provider and format, so switching either within the TTL never serves the other's content.
+    A live read (``live=True``) never reads the cache and never writes it."""
     from tools.web_result_cache import extract_cache_get
     from tools.website_policy import check_website_access as _check_site
     cached_results, fetch_urls, fetch_positions = {}, [], []
@@ -290,7 +307,7 @@ async def _extract_safe_urls(provider, safe_urls: list[str], format: Optional[st
             entry["blocked_by_policy"] = {k: _policy_block[k] for k in ("host", "rule", "source")}
             cached_results[position] = entry
             continue
-        hit = extract_cache_get(url, format=format, provider=provider.name)
+        hit = None if live else extract_cache_get(url, format=format, provider=provider.name)
         if hit is not None and not await _cached_final_url_allowed(hit, url):
             hit = None  # a miss: the live fetch re-checks the redirect and refuses with blocked_by_policy
         if hit is not None:
@@ -302,7 +319,7 @@ async def _extract_safe_urls(provider, safe_urls: list[str], format: Optional[st
     if not fetch_urls:
         return [cached_results[i] for i in range(len(safe_urls))]
     logger.info("Web extract via %s: %d URL(s)", provider.name, len(fetch_urls))
-    results = await _dispatch_extract(provider, fetch_urls, format)
+    results = await _dispatch_extract(provider, fetch_urls, format, live)
     if not cached_results:
         return results
     return _merge_in_order(len(safe_urls), cached_results, fetch_positions, fetch_urls, results)

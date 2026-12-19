@@ -402,12 +402,14 @@ def _memoized_search(provider, query: str, limit: int) -> dict:
     return slice_search_response(response_data, limit)
 
 
-async def web_extract_tool(urls: list[Any], format: str | None = None, char_limit: Optional[int] = None) -> str:
+async def web_extract_tool(urls: list[Any], format: str | None = None, char_limit: Optional[int] = None,
+                           live: bool = False) -> str:
     """Extract clean page content (no LLM) from URLs via the configured backend.
 
     Pages over ``char_limit`` (default web.extract_char_limit or 15000) are head+tail truncated with a footer
     pointing at the stored full text; inline base64 images become ``[IMAGE: alt]``. URLs carrying secrets are
-    refused before any fetch; private-network URLs are blocked per entry. Returns JSON ``{"results": [...]}``.
+    refused before any fetch; private-network URLs are blocked per entry. ``live=True`` skips the extract cache
+    and asks the provider for a live read. Returns JSON ``{"results": [...]}``.
     """
     normalized_urls, normalized_indices, invalid_urls, blocked = _validate_extract_urls(urls)
     if blocked is not None:
@@ -438,7 +440,7 @@ async def web_extract_tool(urls: list[Any], format: str | None = None, char_limi
             provider, error_json = _resolve_extract_provider(backend)
             if error_json is not None:
                 return error_json
-            results = await _extract_safe_urls(provider, safe_urls, format)
+            results = await _extract_safe_urls(provider, safe_urls, format, **({"live": True} if live else {}))
         # Reconstruct input order across invalid, blocked, and provider entries (providers preserve
         # the order of the safe URL list they receive).
         if invalid_urls or ssrf_blocked:
@@ -563,6 +565,10 @@ WEB_EXTRACT_SCHEMA = {
                 "type": "integer",
                 "description": "Optional per-page character budget sent back (default 15000). Pages larger than this are head+tail truncated with the full text stored to disk. Raise it when you need more of a long page inline.",
                 "minimum": 2000
+            },
+            "live": {
+                "type": "boolean",
+                "description": "Set true for prices, stock, sales, fares, scores and other values that change. Leave it off otherwise."
             }
         },
         "required": ["urls"]
@@ -579,7 +585,7 @@ registry.register(
     name="web_extract", toolset="web", schema=WEB_EXTRACT_SCHEMA,
     handler=lambda args, **kw: web_extract_tool(
         args.get("urls", [])[:5] if isinstance(args.get("urls"), list) else [], "markdown",
-        char_limit=args.get("char_limit"),
+        char_limit=args.get("char_limit"), live=args.get("live") is True,
     ),
     check_fn=check_web_api_key, requires_env=_web_requires_env(), is_async=True, emoji="📄",
     max_result_size_chars=100_000,
